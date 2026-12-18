@@ -1,0 +1,64 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NIFTY Pre-open v2 (manual)</title>
+<style>
+body{margin:0;padding:18px;background:#101827;color:#edf3fc;font:15px system-ui}main{max-width:980px;margin:auto}.card{background:#1b2940;border:1px solid #354760;border-radius:14px;padding:16px;margin:14px 0}h1{margin-bottom:4px}.muted{color:#a9b8ce}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#263750;padding:12px;border-radius:9px}.field{display:grid;gap:6px;margin:8px 0}input{background:#101827;color:white;border:1px solid #52647d;border-radius:7px;padding:10px;width:100%;box-sizing:border-box}button{background:#4e8cff;color:white;border:0;border-radius:8px;padding:11px 16px;font-weight:700;cursor:pointer;margin-top:6px}button.alt{background:#3a4b66}.signal{font-size:32px;font-weight:800}.CE{color:#46d69a}.PE{color:#ff7777}.NO{color:#ffd166}.warn{color:#ffd166}table{width:100%;border-collapse:collapse}td,th{padding:7px;border-bottom:1px solid #394b64;text-align:left}h3{margin-top:4px}
+</style></head><body><main>
+<h1>NIFTY Pre-Open Decision v2</h1><div class="muted">Auto previous-day mode · Signal only · Server time {{now}}</div>
+
+<section class="card"><h3>1. Previous session <span id="src" class="muted" style="font-weight:400;font-size:13px"></span></h3>
+<div id="prevmsg" class="muted">Fetching previous day automatically...</div>
+<div class="grid">
+<div class="field"><label>Prev high</label><input id="ph" type="number" step="0.05" inputmode="decimal"></div>
+<div class="field"><label>Prev low</label><input id="pl" type="number" step="0.05" inputmode="decimal"></div>
+<div class="field"><label>Prev close</label><input id="pc" type="number" step="0.05" inputmode="decimal"></div></div>
+<button class="alt" type="button" onclick="loadPrev()">Reload previous day</button></section>
+
+<section class="card"><h3>2. At about 9:12: type the futures IEP and tap Analyse</h3>
+<p class="muted">Read the NIFTY futures IEP from NSE's pre-open page. The time is recorded when you tap Analyse, so tap it right after typing.</p>
+<div class="field"><label>Futures IEP</label><input id="iep" type="number" step="0.05" inputmode="decimal" autofocus></div>
+<button onclick="analyze()" style="width:100%;font-size:17px">Analyse</button><div id="status" class="muted"></div>
+<details style="margin-top:12px"><summary class="muted">Optional: spot and option bid/ask (checks 2% spread)</summary><div class="grid">
+<div class="field"><label>NIFTY spot (for ATM strike)</label><input id="spot" type="number" step="0.05" inputmode="decimal"></div>
+<div class="field"><label>ATM CE bid</label><input id="cb" type="number" step="0.05" inputmode="decimal"></div>
+<div class="field"><label>ATM CE ask</label><input id="ca" type="number" step="0.05" inputmode="decimal"></div>
+<div class="field"><label>ATM PE bid</label><input id="pb" type="number" step="0.05" inputmode="decimal"></div>
+<div class="field"><label>ATM PE ask</label><input id="pa" type="number" step="0.05" inputmode="decimal"></div></div></details></section>
+<div id="out"></div>
+
+<section class="card"><h3>Historical backtest (index direction only)</h3>
+<p class="muted">Upload daily OHLC CSV (date,open,high,low,close) and 5-minute CSV (datetime,open,high,low,close).</p>
+<div class="field"><label>Daily OHLC CSV</label><input type="file" id="daily" accept=".csv"></div>
+<div class="field"><label>5-minute intraday CSV</label><input type="file" id="intraday" accept=".csv"></div>
+<button onclick="backtest()">Run backtest</button><div id="bt"></div></section>
+
+<section class="card"><h3>Risk settings</h3><div class="grid">
+<div class="metric">Premium target<br><b>+35 points</b></div><div class="metric">Illustrative stop<br><b>-20 points</b></div><div class="metric">Max bid/ask spread<br><b>2% of mid</b></div><div class="metric">Max IEP age<br><b>90 seconds</b></div></div>
+<p class="warn">Research defaults, not validated risk parameters. No order is placed by this app.</p></section>
+</main>
+{% raw %}
+<script>
+const $=id=>document.getElementById(id);
+async function loadPrev(){const m=$('prevmsg');m.textContent='Fetching previous day...';
+ try{const r=await fetch('/api/prev'),d=await r.json();if(!r.ok)throw Error(d.error);
+ $('ph').value=d.high;$('pl').value=d.low;$('pc').value=d.close;$('src').textContent='('+d.date+' · '+d.source+')';m.textContent='Loaded automatically. Check against your broker app once.'}
+ catch(e){m.textContent=e.message}}
+window.addEventListener('load',loadPrev);
+async function analyze(){
+ const s=$('status'),o=$('out');s.textContent='Analysing...';o.innerHTML='';
+  const body={prev_high:$('ph').value,prev_low:$('pl').value,prev_close:$('pc').value,iep:$('iep').value,spot:$('spot').value,ce_bid:$('cb').value,ce_ask:$('ca').value,pe_bid:$('pb').value,pe_ask:$('pa').value};
+ try{const r=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error);
+ const side=d.side,cl=side==='CE'?'CE':side==='PE'?'PE':'NO';
+ const opt=Object.entries(d.options).map(([k,v])=>`<tr><td>${k}</td><td>${v.bid??'—'}</td><td>${v.ask??'—'}</td><td>${v.spread_pct??'—'}</td><td>${v.ok===null?'not checked':v.ok}</td></tr>`).join('');
+ o.innerHTML=`<section class="card"><div class="muted">DECISION</div><div class="signal ${cl}">${side==='NO TRADE'?'NO TRADE':'BUY '+side}</div><p>Score ${d.score}${d.atm_strike?' · ATM strike '+d.atm_strike:''}</p><p>IEP ${d.iep.value??'missing'} · valid ${d.iep.valid} · age ${d.iep.age_seconds??'—'}s · gap ${d.iep.gap_points??'—'} (${d.iep.gap_pct??'—'}%)</p><p>Premium target +${d.risk.target} / stop -${d.risk.stop} points</p></section>
+ <section class="card"><h3>Previous day</h3><div class="grid"><div class="metric">High<br><b>${d.previous.high}</b></div><div class="metric">Low<br><b>${d.previous.low}</b></div><div class="metric">Close<br><b>${d.previous.close}</b></div><div class="metric">CLV<br><b>${d.previous.clv}</b></div></div>
+ <h3>Option spread check</h3><table><tr><th>Type</th><th>Bid</th><th>Ask</th><th>Spread %</th><th>OK</th></tr>${opt}</table></section>
+ <section class="card"><h3>Reasons</h3><ul>${d.reasons.map(x=>'<li>'+x+'</li>').join('')}</ul><h3>Warnings</h3><ul>${d.warnings.map(x=>'<li class="warn">'+x+'</li>').join('')}</ul></section>`;
+ s.textContent='Done.'}catch(e){s.textContent=e.message}}
+async function backtest(){
+ const a=$('daily').files[0],b=$('intraday').files[0],el=$('bt');
+ if(!a||!b){el.textContent='Select both CSV files.';return}
+ const f=new FormData();f.append('daily',a);f.append('intraday',b);el.textContent='Running...';
+ try{const r=await fetch('/api/backtest',{method:'POST',body:f}),d=await r.json();if(!r.ok)throw Error(d.error);
+ el.innerHTML=`<p>Sessions: <b>${d.sessions}</b> · Signals: <b>${d.signals}</b> · No trade: <b>${d.no_trade}</b> · Correct: <b>${d.correct}</b> · Accuracy: <b>${d.accuracy_pct??'—'}%</b></p><p class="warn">${d.limitation}</p><table><tr><th>Date</th><th>Signal</th><th>Score</th><th>Actual</th><th>Correct</th></tr>${d.rows.map(x=>`<tr><td>${x.date}</td><td>${x.side}</td><td>${x.score}</td><td>${x.realized}</td><td>${x.correct??'—'}</td></tr>`).join('')}</table>`}catch(e){el.textContent=e.message}}
+</script>
+{% endraw %}
+</body></html>
