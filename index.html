@@ -1,0 +1,42 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NIFTY Pre-open v2</title>
+<style>
+body{margin:0;padding:22px;background:#101827;color:#edf3fc;font:15px system-ui}main{max-width:980px;margin:auto}.card{background:#1b2940;border:1px solid #354760;border-radius:14px;padding:18px;margin:14px 0}h1{margin-bottom:4px}.muted{color:#a9b8ce}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.metric{background:#263750;padding:12px;border-radius:9px}.field{display:grid;gap:6px;margin:10px 0}input{background:#101827;color:white;border:1px solid #52647d;border-radius:7px;padding:10px}button{background:#4e8cff;color:white;border:0;border-radius:8px;padding:11px 16px;font-weight:700;cursor:pointer}.signal{font-size:32px;font-weight:800}.CE{color:#46d69a}.PE{color:#ff7777}.NO{color:#ffd166}.warn{color:#ffd166}table{width:100%;border-collapse:collapse}td,th{padding:7px;border-bottom:1px solid #394b64;text-align:left}small{color:#a9b8ce}
+</style></head><body><main>
+<h1>NIFTY Pre-Open Decision v2</h1><div class="muted">Zerodha Kite · Signal only · Server time {{now}}</div>
+<section class="card"><h3>9:12 pre-open validation</h3>
+<p class="muted">Kite quotes do not expose the official NSE futures IEP. Enter the IEP and its timestamp from your authorized NSE data source. If missing/stale, result is NO TRADE.</p>
+<div class="grid"><div class="field"><label>Official NIFTY futures IEP</label><input id="iep" type="number" step="0.05" placeholder="e.g. 25550"></div>
+<div class="field"><label>IEP timestamp (IST)</label><input id="iep_time" type="datetime-local"></div></div>
+<button onclick="analyze()">Fetch Kite data & analyse</button><div id="status" class="muted"></div></section>
+<div id="out"></div>
+<section class="card"><h3>Historical backtest (index direction only)</h3>
+<p class="muted">Upload daily OHLC CSV and 5-minute NIFTY CSV. The app compares the previous session with the next session. This does not simulate option premiums.</p>
+<div class="field"><label>Daily OHLC CSV</label><input type="file" id="daily" accept=".csv"></div>
+<div class="field"><label>5-minute intraday CSV</label><input type="file" id="intraday" accept=".csv"></div>
+<button onclick="backtest()">Run backtest</button><div id="bt"></div></section>
+<section class="card"><h3>Risk settings</h3><div class="grid">
+<div class="metric">Premium target<br><b>+35 points</b></div><div class="metric">Illustrative stop<br><b>-20 points</b></div><div class="metric">Max bid/ask spread<br><b>2% of mid</b></div><div class="metric">Max quote age<br><b>90 seconds</b></div></div>
+<p class="warn">These are configurable research defaults, not validated risk parameters. Size trades using a fixed rupee risk budget and current lot size. No order is placed by this app.</p></section>
+</main>
+<script>
+async function analyze(){
+ let s=document.getElementById('status'),o=document.getElementById('out');s.textContent='Fetching data...';o.innerHTML='';
+ let t=document.getElementById('iep_time').value;
+ if(t) t=new Date(t).toISOString();
+ try{let r=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({iep:document.getElementById('iep').value,iep_timestamp:t})});let d=await r.json();if(!r.ok)throw Error(d.error);
+ let side=d.side,cl=side==='CE'?'CE':side==='PE'?'PE':'NO';
+ o.innerHTML=`<section class="card"><div class="muted">DECISION</div><div class="signal ${cl}">${side==='NO TRADE'?'NO TRADE':'BUY '+side}</div><p>Score ${d.score} · ATM reference ${d.spot.atm_strike}</p>
+ <p>IEP ${d.iep.value??'missing'} · valid ${d.iep.valid} · gap ${d.iep.gap_points??'—'} (${d.iep.gap_pct??'—'}%)</p></section>
+ <section class="card"><h3>Previous day & live references</h3><div class="grid">
+ <div class="metric">Prev close<br><b>${d.previous.close}</b></div><div class="metric">Prev high<br><b>${d.previous.high}</b></div><div class="metric">Prev low<br><b>${d.previous.low}</b></div><div class="metric">CLV<br><b>${d.previous.clv}</b></div><div class="metric">Spot LTP<br><b>${d.spot.ltp}</b></div><div class="metric">Futures LTP<br><b>${d.futures.ltp}</b></div></div>
+ <h3>ATM option quotes · ${Object.values(d.options)[0]?.expiry||'expiry unavailable'}</h3><table><tr><th>Type</th><th>Symbol</th><th>LTP</th><th>Bid</th><th>Ask</th><th>Spread %</th><th>Quote OK</th></tr>
+ ${Object.entries(d.options).map(([k,v])=>`<tr><td>${k}</td><td>${v.symbol}</td><td>${v.ltp}</td><td>${v.bid}</td><td>${v.ask}</td><td>${v.spread_pct}</td><td>${v.liquid_quote_ok}</td></tr>`).join('')}</table></section>
+ <section class="card"><h3>Signal reasons</h3><ul>${d.reasons.map(x=>'<li>'+x+'</li>').join('')}</ul><h3>Warnings</h3><ul>${d.warnings.map(x=>'<li class="warn">'+x+'</li>').join('')}</ul></section>`;
+ s.textContent='Analysis complete. Check all data timestamps.'}catch(e){s.textContent=e.message}}
+async function backtest(){
+ let a=document.getElementById('daily').files[0],b=document.getElementById('intraday').files[0],el=document.getElementById('bt');
+ if(!a||!b){el.textContent='Select both CSV files.';return}
+ let f=new FormData();f.append('daily',a);f.append('intraday',b);el.textContent='Running...';
+ try{let r=await fetch('/api/backtest',{method:'POST',body:f}),d=await r.json();if(!r.ok)throw Error(d.error);
+ el.innerHTML=`<p>Sessions: <b>${d.sessions}</b> · Signals: <b>${d.signals}</b> · No trade: <b>${d.no_trade}</b> · Correct: <b>${d.correct}</b> · Accuracy: <b>${d.accuracy_pct??'—'}%</b></p><p class="warn">${d.limitation}</p><table><tr><th>Date</th><th>Signal</th><th>Score</th><th>Actual</th><th>Correct</th></tr>${d.rows.map(x=>`<tr><td>${x.date}</td><td>${x.side}</td><td>${x.score}</td><td>${x.realized}</td><td>${x.correct??'—'}</td></tr>`).join('')}</table>`}catch(e){el.textContent=e.message}}
+</script></body></html>
